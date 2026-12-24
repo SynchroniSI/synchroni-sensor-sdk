@@ -410,7 +410,7 @@ def windows_claim_message(candidate: WindowsPnpCandidate) -> str:
     vendor_id = (candidate.vendor_id or "unknown").upper()
     product_id = (candidate.product_id or "unknown").upper()
     return (
-        "Install the Synchroni WinUSB driver for this dedicated dongle model with a Windows admin prompt. "
+        "Set up this dedicated dongle with Windows administrator approval. "
         "Matching VID/PID dongles will stop using Windows Bluetooth and appear as managed USB. "
         f"VID:{vendor_id} PID:{product_id}"
     )

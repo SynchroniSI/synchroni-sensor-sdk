@@ -1,4 +1,7 @@
-"""Windows WinUSB claim runner for dedicated EEG dongles.
+"""Windows driver setup for dedicated EEG dongles.
+
+Automatic libusbK setup uses a separately installed helper. The following
+lookup rules apply only to the legacy manual WinUSB claim.
 
 Runs the libwdi-based helper (``synchroni-winusb-installer.exe`` /
 ``winusb-installer.exe``) with admin elevation.
@@ -13,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import platform
+import subprocess
 import tempfile
 from pathlib import Path
 from uuid import uuid4
@@ -60,6 +64,7 @@ __all__ = [
     "clear_winusb_installer_cache",
     "default_winusb_installer_path",
     "ensure_winusb_installer",
+    "install_libusbk",
     "require_claimable",
     "resolve_installer_path",
     "winusb_installer_cache_dir",
@@ -73,6 +78,46 @@ def resolve_installer_path(override: str | Path | None) -> Path:
     Prefer :func:`ensure_winusb_installer` for the same behavior with a clearer name.
     """
     return ensure_winusb_installer(override)
+
+
+def _run_libusbk_installer(instance_id: str) -> int:
+    """Launch only the machine-installed helper. Windows asks for elevation."""
+    import ctypes
+    import sys
+
+    if sys.platform != "win32":
+        raise ClaimFailedError("Dongle setup requires Windows.")
+
+    directory = ctypes.create_unicode_buffer(260)
+    # CSIDL_PROGRAM_FILES. Do not trust the caller's PATH, cache or installer overrides.
+    if ctypes.windll.shell32.SHGetFolderPathW(None, 0x26, None, 0, directory) != 0:
+        raise ClaimFailedError("Cannot locate Program Files.")
+    helper = Path(directory.value) / "Synchroni" / "Drivers" / "Synchroni-libusbK.exe"
+    if not helper.is_file():
+        raise ClaimFailedError("The Synchroni libusbK installer is missing.")
+
+    return subprocess.run([str(helper), instance_id], cwd=helper.parent, check=False).returncode
+
+
+async def install_libusbk(adapter: BluetoothAdapter) -> None:
+    """Only Windows inventory can nominate an external OS-owned Bluetooth radio."""
+    if (
+        platform.system() != "Windows"
+        or adapter.platform != "windows"
+        or adapter.source != "system"
+        or not adapter.claim_required
+        or not adapter.is_external
+        or adapter.is_in_use
+        # Existing inventory labels all eligible OS radios with its manual claim action.
+        or adapter.claim_action != WINDOWS_CLAIM_ACTION_WINUSB
+        or (adapter.vendor_id, adapter.product_id) not in KNOWN_EEG_USB_DONGLES
+        or not adapter.device_instance_id
+    ):
+        raise ClaimFailedError("This adapter is not eligible for dedicated dongle setup.")
+
+    code = await asyncio.to_thread(_run_libusbk_installer, adapter.device_instance_id)
+    if code:
+        raise ClaimFailedError(f"Windows dongle setup exited with code {code}.")
 
 
 async def claim_windows_adapter(

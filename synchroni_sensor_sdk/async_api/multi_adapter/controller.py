@@ -45,6 +45,7 @@ class MultiAdapterController:
     firmware_resource_dir: Path | str | None = None
     _adapters: dict[str, BluetoothAdapter] = field(default_factory=dict)
     # adapter_id -> sensor mac: hub-session claim (kept until hub close, not until disconnect).
+    _setup_attempts: set[str] = field(default_factory=set)
     _occupied: dict[str, str] = field(default_factory=dict)
     _reserved: dict[str, str] = field(default_factory=dict)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -105,6 +106,63 @@ class MultiAdapterController:
 
     def is_reserved(self, adapter_id: str) -> bool:
         return adapter_id in self._reserved
+
+    async def prepare_windows_dongles(self) -> list[BluetoothAdapter]:
+        """Try each eligible model once per attachment, then resolve the new USB routes."""
+        from synchroni_sensor_sdk.async_api.driver.managed_usb.windows_claim import install_libusbk
+        from synchroni_sensor_sdk.core.exceptions import ClaimFailedError
+
+        async with self._lock:
+            rows = await self.refresh_adapters()
+            if self._occupied or self._reserved:
+                return rows
+
+            self._setup_attempts.intersection_update(row.id for row in rows)
+            pending = {row.id for row in rows if row.claim_required} - self._setup_attempts
+            while pending:
+                row = next((item for item in rows if item.id in pending and item.claim_required), None)
+                if row is None:
+                    break
+
+                # A hardware-ID driver can affect every connected dongle of the same model.
+                matches = [a for a in rows if (a.vendor_id, a.product_id) == (row.vendor_id, row.product_id)]
+                pending.difference_update(a.id for a in matches)
+                if any(
+                    a.id in self._setup_attempts or not a.claim_required or a.is_in_use or not a.is_external
+                    for a in matches
+                ):
+                    continue
+
+                self._setup_attempts.update(a.id for a in matches)
+                try:
+                    await install_libusbk(row)
+                except (OSError, ClaimFailedError) as exc:
+                    logger.warning("Windows dongle setup stopped: %s", exc)
+                    break
+
+                # Windows removes the OS radio before publishing its new libusb interface.
+                for _ in range(4):
+                    await asyncio.sleep(0.5)
+                    rows = await self.refresh_adapters()
+                    ready = [
+                        a
+                        for a in rows
+                        if (a.vendor_id, a.product_id) == (row.vendor_id, row.product_id)
+                        and a.source == "managed_usb"
+                        and a.connectable
+                        and a.usb_transport
+                    ]
+                    if len(ready) >= len(matches):
+                        break
+                else:
+                    # Retain unavailable routes during re-enumeration. A system scan
+                    # must not appear to succeed before the dongles actually return.
+                    logger.warning("Windows has not finished switching the dongle driver.")
+                    current = {item.id for item in rows}
+                    rows.extend(item for item in matches if item.id not in current)
+                    break
+
+            return rows
 
     async def claim_adapter(self, adapter_id: str) -> ClaimResult:
         """Run Windows WinUSB claim for a claim_required adapter."""

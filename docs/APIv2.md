@@ -164,6 +164,12 @@ with SensorHub(enable_multi_adapter=True) as hub:
 
 CLI: `poetry run python examples/v2_cli.py list-adapters`.
 
+#### Windows setup during a scan (async hub)
+
+Call `await hub.prepare_windows_dongles()` only when an operator starts a scan and the radios are idle. It returns the refreshed inventory. Select the new managed USB IDs from that list before scanning. On Windows, the USB bus and port identify the dongle when available. A second process can hide the serial number.
+
+The separate libusbK helper asks for administrator approval and explains which model will leave Windows Bluetooth. A ready dongle, an internal radio or an unrecognized device needs no action. Disconnecting a dongle and scanning without it clears a declined attempt. See [the Windows build and release checks](../windows/README.md).
+
 #### Workflow C — Windows WinUSB claim (once per dongle model)
 
 When inventory shows `claim_required` / `claim_action=windows_winusb_install`:

@@ -15,6 +15,7 @@ import logging
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from synchroni_sensor_sdk.async_api.driver.managed_usb import windows_claim
 from synchroni_sensor_sdk.core.bluetooth import (
     SYSTEM_DEFAULT_ADAPTER_ID,
     BluetoothAdapter,
@@ -24,6 +25,8 @@ from synchroni_sensor_sdk.core.bluetooth import (
 from synchroni_sensor_sdk.core.exceptions import (
     BluetoothAdapterBusyError,
     BluetoothAdapterNotFoundError,
+    ClaimFailedError,
+    WindowsClaimUnavailableError,
 )
 
 logger = logging.getLogger(__name__)
@@ -35,13 +38,13 @@ class MultiAdapterController:
 
     Attributes
     ----------
-    winusb_installer_path:
+    windows_installer_path:
         Optional libwdi helper path for :meth:`claim_adapter`.
     firmware_resource_dir:
         Optional directory for pinned dongle firmware blobs.
     """
 
-    winusb_installer_path: Path | str | None = None
+    windows_installer_path: Path | str | None = None
     firmware_resource_dir: Path | str | None = None
     _adapters: dict[str, BluetoothAdapter] = field(default_factory=dict)
     _setup_attempts: set[str] = field(default_factory=set)
@@ -110,8 +113,6 @@ class MultiAdapterController:
 
     async def prepare_windows_dongles(self, approved_ids: list[str] | None = None) -> list[BluetoothAdapter]:
         """Offer setup on Scan and recheck the approved devices before changing drivers."""
-        from synchroni_sensor_sdk.async_api.driver.managed_usb.windows_claim import install_libusbk
-        from synchroni_sensor_sdk.core.exceptions import ClaimFailedError
 
         async with self._lock:
             rows = await self.refresh_adapters()
@@ -150,8 +151,8 @@ class MultiAdapterController:
             for matches in approved_groups:
                 row = matches[0]
                 try:
-                    await install_libusbk(matches)
-                except (OSError, ClaimFailedError) as exc:
+                    await windows_claim.claim_windows_adapter(row, approved_peers=matches[1:], machine_only=True)
+                except (ClaimFailedError, WindowsClaimUnavailableError) as exc:
                     logger.warning("Windows dongle setup stopped: %s", exc)
                     break
 
@@ -180,17 +181,20 @@ class MultiAdapterController:
             return rows
 
     async def claim_adapter(self, adapter_id: str) -> ClaimResult:
-        """Run Windows WinUSB claim for a claim_required adapter."""
-        if adapter_id not in self._adapters:
-            await self.refresh_adapters()
-        adapter = self.get_adapter(adapter_id)
-        from synchroni_sensor_sdk.async_api.driver.managed_usb.windows_claim import (
-            claim_windows_adapter,
-        )
+        """Bind one approved Windows dongle to libusbK, then refresh its route."""
 
-        result = await claim_windows_adapter(adapter, installer_path=self.winusb_installer_path)
-        await self.refresh_adapters()
-        return result
+        async with self._lock:
+            rows = await self.refresh_adapters()
+            adapter = self.get_adapter(adapter_id)
+            if adapter.claim_required and any(
+                a.id != adapter.id and (a.vendor_id, a.product_id) == (adapter.vendor_id, adapter.product_id)
+                for a in rows
+            ):
+                raise BluetoothAdapterBusyError("Unplug other dongles of this model before claiming a single adapter.")
+            result = await windows_claim.claim_windows_adapter(adapter, installer_path=self.windows_installer_path)
+            if adapter.claim_required:
+                await self.refresh_adapters()
+            return result
 
     async def reserve(self, adapter_id: str, sensor_mac: str) -> None:
         """Temporarily lock a managed dongle for one connect attempt.

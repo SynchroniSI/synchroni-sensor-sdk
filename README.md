@@ -37,9 +37,9 @@ session claims, firmware env vars): **[docs/APIv2.md — Multi-adapter](docs/API
 from synchroni_sensor_sdk import SensorHub
 
 with SensorHub(enable_multi_adapter=True) as hub:
-    # Windows: bind known EEG dongles to WinUSB once if claim_required
+    # Windows: a manual claim switches a dedicated dongle from system Bluetooth to libusbK.
     for a in hub.list_bluetooth_adapters():
-        if a.claim_required:
+        if a.claim_required and input(f"Install libusbK for {a.name}? Paired devices may disconnect. [y/N] ").lower() == "y":
             hub.claim_adapter(a.id)
 
     # Discover on free managed dongles (or use scan(adapter_id=…))
@@ -65,7 +65,7 @@ poetry run python examples/v2_cli.py collect --adapter-id usb:… -o ./session.c
 poetry run python examples/v2_cli.py clean -y
 ```
 
-Useful env vars: `SYNCHRONI_WINUSB_INSTALLER`, `SYNCHRONI_SDK_ASSETS_MANIFEST_URL`,
+Useful env vars: `SYNCHRONI_LIBUSBK_INSTALLER`, `SYNCHRONI_SDK_ASSETS_MANIFEST_URL`,
 `SYNCHRONI_RTK_FIRMWARE_AUTO=1` (opt in to Realtek host firmware downloads;
 disabled by default). Otherwise provide local firmware through
 `BUMBLE_RTK_FIRMWARE_DIR`.
@@ -135,7 +135,7 @@ poetry run python examples/v2_cli.py --help
 | `scan` | Scan for nearby sensors |
 | `connect` | Scan/connect (default radio: `system:default`); stream briefly; print sample stats |
 | `collect` | Like `connect`, but write all samples to a CSV file |
-| `clean` | Wipe WinUSB installer cache, RTK host firmware cache, and pin firmware blobs |
+| `clean` | Wipe libusbK installer cache, RTK host firmware cache, and pin firmware blobs |
 
 Commands live under `examples/cli/` (`app.py`, display helpers, connect/collect session). Launch with
 `examples/v2_cli.py`.

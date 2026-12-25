@@ -8,6 +8,10 @@ cl /std:c++17 /EHsc /MT /I"%WDI%\libwdi" Synchroni-libusbK.cpp "%WDI%\x64\Releas
 
 Sign the helper and install it with admin-only write access under `%ProgramFiles%\Synchroni\Drivers`. Verify the signature during packaging. Windows asks for elevation only for this helper. Never use a cached WinUSB binary or an installer path from the environment for scan setup.
 
+## One installer for manual claims and Scan
+
+Publish the signed executable as the Windows SDK asset with ID "libusbk-installer" and filename "Synchroni-libusbK.exe". Use the same build and signature for the Recorder machine installation. Keep the previous WinUSB entry separate for older SDK releases. The new helper accepts only approved PnP instances and always requests WDI_LIBUSBK. Reject the old driver-type and model-only arguments.
+
 ## Scan confirmation
 
 Show the name and count of affected radios before requesting administrator approval. Recorder passes only the approved USB instance IDs. The elevated helper checks every matching device a second time and stops if one is new, missing, already set up or ineligible. Windows can ask for administrator approval once per model.

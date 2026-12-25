@@ -54,7 +54,7 @@ def get_bluetooth_capability() -> BluetoothCapability:
         )
     elif system_l == "windows":
         notes = (
-            "Windows supports dedicated EEG dongles bound to WinUSB/libusb. "
+            "Windows supports dedicated EEG dongles bound to libusbK or another compatible USB driver. "
             "Use claim_adapter() for OS-bound known dongles (admin elevation)."
         )
     else:

@@ -13,13 +13,13 @@ from datetime import UTC, datetime
 # OS-default radio (Bleak). Multi-adapter inventory always includes this entry.
 SYSTEM_DEFAULT_ADAPTER_ID = "system:default"
 
-# Stable ID namespace for libusb/WinUSB managed HCI adapters.
+# Stable ID namespace for libusb managed HCI adapters.
 MANAGED_USB_ADAPTER_ID_PREFIX = "usb:"
 
 # Claim action recognized by :meth:`SensorHub.claim_adapter`.
-WINDOWS_CLAIM_ACTION_WINUSB = "windows_winusb_install"
+WINDOWS_CLAIM_ACTION_LIBUSBK = "windows_libusbk_install"
 
-# Known EEG USB dongle VID:PID pairs that the SDK will help claim for WinUSB.
+# Known EEG USB dongle VID:PID pairs that the SDK will help claim for libusbK.
 KNOWN_EEG_USB_DONGLES: frozenset[tuple[str, str]] = frozenset(
     {
         ("0a12", "0001"),  # Cambridge Silicon Radio CSR8510
@@ -38,7 +38,7 @@ class BluetoothAdapter:
     id:
         Stable identifier (``system:default`` or ``usb:{platform}:{identity}``).
     source:
-        ``system`` for OS-owned Bluetooth, ``managed_usb`` for userspace (libusb/WinUSB).
+        ``system`` for OS-owned Bluetooth, ``managed_usb`` for userspace (libusb, including libusbK or WinUSB).
     claim_required:
         When True, :meth:`~synchroni_sensor_sdk.async_api.sensor_hub.SensorHub.claim_adapter`
         must succeed before the dongle can be used for managed USB scan/connect.

@@ -16,7 +16,7 @@ from synchroni_sensor_sdk.async_api.driver.managed_usb.usb_common import (
     run_command_json,
     usb_display_name,
 )
-from synchroni_sensor_sdk.core.bluetooth import WINDOWS_CLAIM_ACTION_WINUSB, BluetoothAdapter
+from synchroni_sensor_sdk.core.bluetooth import WINDOWS_CLAIM_ACTION_LIBUSBK, BluetoothAdapter
 
 WINDOWS_SYSTEM_ADAPTER_ID_PREFIX = "system:windows:"
 WINDOWS_PNPUTIL_CLASSES = ("Bluetooth", "USBDevice", "libusbK")
@@ -280,7 +280,7 @@ def windows_adapters_from_pnp_candidates(
                         "approved removable dedicated-dongle model."
                     ),
                     claim_required=claim_required,
-                    claim_action=WINDOWS_CLAIM_ACTION_WINUSB if claim_required else None,
+                    claim_action=WINDOWS_CLAIM_ACTION_LIBUSBK if claim_required else None,
                     claim_message=windows_claim_message(candidate) if claim_required else None,
                     last_seen_at=now,
                 )
@@ -325,7 +325,7 @@ def reconcile_windows_adapters(
         if pnp_system:
             # A Windows Bluetooth-driver row without a matching userspace-driver row means this
             # VID/PID is still OS-bound. Bumble/libusb may still glimpse the USB topology, but it
-            # is not a usable managed adapter until WinUSB is installed.
+            # is not a usable managed adapter until the radio is bound to a userspace driver.
             reconciled.extend(dedupe_adapters_by_id(pnp_system))
             continue
 
@@ -410,7 +410,7 @@ def windows_claim_message(candidate: WindowsPnpCandidate) -> str:
     vendor_id = (candidate.vendor_id or "unknown").upper()
     product_id = (candidate.product_id or "unknown").upper()
     return (
-        "Set up this dedicated dongle with Windows administrator approval. "
+        "Install libusbK for this dedicated dongle with Windows administrator approval. "
         "Matching VID/PID dongles will stop using Windows Bluetooth and appear as managed USB. "
         f"VID:{vendor_id} PID:{product_id}"
     )

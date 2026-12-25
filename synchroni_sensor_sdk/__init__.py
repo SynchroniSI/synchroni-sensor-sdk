@@ -8,10 +8,10 @@ from synchroni_sensor_sdk.async_api.driver.gforce.bleak_no_ack_patch import (
 from synchroni_sensor_sdk.async_api.driver.gforce.winrt_high_throughput import (
     apply as _apply_winrt_high_throughput_patch,
 )
-from synchroni_sensor_sdk.async_api.driver.managed_usb.winusb_installer import (
-    clear_winusb_installer_cache,
-    ensure_winusb_installer,
-    winusb_installer_cache_dir,
+from synchroni_sensor_sdk.async_api.driver.managed_usb.windows_installer import (
+    clear_libusbk_installer_cache,
+    ensure_libusbk_installer,
+    libusbk_installer_cache_dir,
 )
 from synchroni_sensor_sdk.async_api.sensor_hub import ScanResult
 from synchroni_sensor_sdk.async_api.sensor_hub import SensorHub as AsyncSensorHub
@@ -81,6 +81,9 @@ if os.environ.get("SENSOR_SDK_FORCE_NO_ACK", "0") == "1":
     _apply_bleak_no_ack_patch()
 
 __all__ = [
+    "clear_winusb_installer_cache",
+    "ensure_winusb_installer",
+    "winusb_installer_cache_dir",
     "AdapterFirmwareError",
     "AsyncSensorHub",
     "BluetoothAdapter",
@@ -91,14 +94,14 @@ __all__ = [
     "BREATHE_PRODUCT_SPECIFICATION",
     "ClaimFailedError",
     "ClaimResult",
-    "clear_winusb_installer_cache",
+    "clear_libusbk_installer_cache",
     "DataContextInitError",
     "DataContextInitInProgressError",
     "DataContextNotTransferringError",
     "DataContextReadSamplesError",
     "DataContextStopStreamingError",
     "DataNotificationInProgressError",
-    "ensure_winusb_installer",
+    "ensure_libusbk_installer",
     "GFORCE_OCT_PRODUCT_SPECIFICATION",
     "GFORCE_PRO_PRODUCT_SPECIFICATION",
     "InvalidDeviceServiceError",
@@ -137,5 +140,11 @@ __all__ = [
     "native_device_profile_by_id",
     "published_product_specification",
     "sensor_hub",
-    "winusb_installer_cache_dir",
+    "libusbk_installer_cache_dir",
 ]
+
+
+# SDK 3.x imports resolve to the same libusbK helper.
+clear_winusb_installer_cache = clear_libusbk_installer_cache
+ensure_winusb_installer = ensure_libusbk_installer
+winusb_installer_cache_dir = libusbk_installer_cache_dir

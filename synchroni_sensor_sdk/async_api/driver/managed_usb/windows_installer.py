@@ -1,15 +1,4 @@
-"""Locate, download, and cache the Windows WinUSB claim helper.
-
-Resolution order:
-1. Explicit path override
-2. ``SYNCHRONI_WINUSB_INSTALLER`` env var
-3. Packaged resources (``resources/windows-driver/…``)
-4. On-disk cache under the user cache directory
-5. Download via the public SDK assets ``manifest.json`` (hash-verified)
-
-``clear_winusb_installer_cache`` removes the cached helper so the next claim
-re-fetches from the manifest.
-"""
+"""Find the SDK libusbK helper for Windows claims and approved scans."""
 
 from __future__ import annotations
 
@@ -29,35 +18,36 @@ from synchroni_sensor_sdk.core.exceptions import WindowsClaimUnavailableError
 
 logger = logging.getLogger(__name__)
 
-WINUSB_INSTALLER_ENV = "SYNCHRONI_WINUSB_INSTALLER"
+LIBUSBK_INSTALLER_ENV = "SYNCHRONI_LIBUSBK_INSTALLER"
 MANIFEST_URL_ENV = "SYNCHRONI_SDK_ASSETS_MANIFEST_URL"
 
 DEFAULT_SDK_ASSETS_MANIFEST_URL = "https://synchroni-sdk-assets-654654390239.s3.us-east-2.amazonaws.com/manifest.json"
 """Public registry URL for SDK-distributed installers and related assets."""
 
-WINUSB_ARTIFACT_ID = "winusb-installer"
-"""Stable ``id`` field for the WinUSB claim helper in ``manifest.json``."""
+LIBUSBK_ARTIFACT_ID = "libusbk-installer"
+"""Stable ``id`` field for the libusbK claim helper in ``manifest.json``."""
 
-_PACKAGED_INSTALLER_NAME = "synchroni-winusb-installer.exe"
+INSTALLER_NAME = "Synchroni-libusbK.exe"
 _CACHE_DIR_NAME = "synchroni-sensor-sdk"
-_CACHE_SUBDIR = "winusb"
+_CACHE_SUBDIR = "libusbk"
 _DOWNLOAD_TIMEOUT_S = 120
 _USER_AGENT = "synchroni-sensor-sdk"
 
 __all__ = [
     "DEFAULT_SDK_ASSETS_MANIFEST_URL",
     "MANIFEST_URL_ENV",
-    "WINUSB_ARTIFACT_ID",
-    "WINUSB_INSTALLER_ENV",
-    "clear_winusb_installer_cache",
-    "default_winusb_installer_path",
-    "ensure_winusb_installer",
-    "winusb_installer_cache_dir",
+    "INSTALLER_NAME",
+    "LIBUSBK_ARTIFACT_ID",
+    "LIBUSBK_INSTALLER_ENV",
+    "clear_libusbk_installer_cache",
+    "default_libusbk_installer_path",
+    "ensure_libusbk_installer",
+    "libusbk_installer_cache_dir",
 ]
 
 
-def winusb_installer_cache_dir() -> Path:
-    """Return the directory used to cache the downloaded WinUSB installer."""
+def libusbk_installer_cache_dir() -> Path:
+    """Return the directory used to cache the downloaded libusbK installer."""
     if sys.platform == "win32":
         base = os.environ.get("LOCALAPPDATA")
         root = Path(base) if base else Path.home() / "AppData" / "Local"
@@ -67,54 +57,63 @@ def winusb_installer_cache_dir() -> Path:
     return root / _CACHE_DIR_NAME / _CACHE_SUBDIR
 
 
-def clear_winusb_installer_cache() -> Path:
-    """Delete the on-disk WinUSB installer cache, if present.
+def clear_libusbk_installer_cache() -> Path:
+    """Delete the on-disk libusbK installer cache, if present.
 
     Returns
     -------
     Path
         The cache directory that was cleared (may not exist after this call).
     """
-    cache_dir = winusb_installer_cache_dir()
+    cache_dir = libusbk_installer_cache_dir()
     if cache_dir.is_dir():
         shutil.rmtree(cache_dir)
-        logger.info("Cleared WinUSB installer cache at %s", cache_dir)
+        logger.info("Cleared libusbK installer cache at %s", cache_dir)
     return cache_dir
 
 
-def default_winusb_installer_path() -> Path | None:
-    """Locate a local installer: env override, then package resources, then cache."""
-    env = os.environ.get(WINUSB_INSTALLER_ENV)
-    if env:
-        path = Path(env)
-        if path.is_file():
-            return path
-    packaged = Path(__file__).resolve().parents[3] / "resources" / "windows-driver" / _PACKAGED_INSTALLER_NAME
+def _machine_installer() -> Path | None:
+    """Look up Program Files independently of the caller's PATH and environment."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    folder = ctypes.create_unicode_buffer(260)
+    if ctypes.windll.shell32.SHGetFolderPathW(None, 0x26, None, 0, folder) != 0:  # CSIDL_PROGRAM_FILES
+        raise WindowsClaimUnavailableError("Cannot locate Program Files.")
+    helper = Path(folder.value) / "Synchroni" / "Drivers" / INSTALLER_NAME
+    return helper if helper.is_file() else None
+
+
+def default_libusbk_installer_path() -> Path | None:
+    """Find a local SDK helper for a manual claim."""
+    override = os.environ.get(LIBUSBK_INSTALLER_ENV)
+    if override:
+        return _explicit_installer(override)
+    packaged = Path(__file__).resolve().parents[3] / "resources" / "windows-driver" / INSTALLER_NAME
     if packaged.is_file():
         return packaged
     return _find_cached_installer()
 
 
-def ensure_winusb_installer(override: str | Path | None = None) -> Path:
-    """Resolve the WinUSB installer path, downloading into cache if needed.
+def _explicit_installer(override: str | Path) -> Path:
+    path = Path(override).resolve()
+    if not path.is_file() or path.name.casefold() != INSTALLER_NAME.casefold():
+        raise WindowsClaimUnavailableError(f"Expected {INSTALLER_NAME}, not found at {path}")
+    return path
 
-    Parameters
-    ----------
-    override:
-        Explicit installer path. When set, the file must already exist.
 
-    Raises
-    ------
-    WindowsClaimUnavailableError
-        If the helper cannot be resolved locally or fetched/verified remotely.
-    """
-    if override is not None:
-        path = Path(override)
-        if path.is_file():
-            return path
-        raise WindowsClaimUnavailableError(f"WinUSB installer not found at {path}")
+def ensure_libusbk_installer(override: str | Path | None = None, *, machine_only: bool = False) -> Path:
+    """Resolve one helper. Scan requires the machine installation."""
+    if override is not None and not machine_only:
+        return _explicit_installer(override)
+    installed = _machine_installer()
+    if installed is not None:
+        return installed
+    if machine_only:
+        raise WindowsClaimUnavailableError(f"Install the signed {INSTALLER_NAME} package before scanning.")
 
-    found = default_winusb_installer_path()
+    found = default_libusbk_installer_path()
     if found is not None:
         return found
 
@@ -124,27 +123,16 @@ def ensure_winusb_installer(override: str | Path | None = None) -> Path:
         raise
     except Exception as exc:
         raise WindowsClaimUnavailableError(
-            "WinUSB claim helper not available locally and remote download failed. "
-            f"Set {WINUSB_INSTALLER_ENV} or pass winusb_installer_path= to SensorHub. "
+            "libusbK claim helper not available locally and remote download failed. "
+            f"Set {LIBUSBK_INSTALLER_ENV} or pass windows_installer_path= to SensorHub. "
             f"Underlying error: {exc}"
         ) from exc
 
 
 def _find_cached_installer() -> Path | None:
-    cache_dir = winusb_installer_cache_dir()
-    if not cache_dir.is_dir():
-        return None
-    candidates = sorted(cache_dir.glob("*.exe"))
-    for path in candidates:
-        if not path.is_file() or path.stat().st_size <= 0:
-            continue
-        expected = _read_hash_sidecar(path)
-        if expected is not None and _sha256_file(path) != expected:
-            logger.warning(
-                "Cached WinUSB installer %s failed hash check; ignoring corrupt cache entry",
-                path,
-            )
-            continue
+    cache_dir = libusbk_installer_cache_dir()
+    path = cache_dir / INSTALLER_NAME
+    if path.is_file() and path.stat().st_size and _read_hash_sidecar(path) == _sha256_file(path):
         return path
     return None
 
@@ -154,7 +142,7 @@ def _manifest_url() -> str:
 
 
 def _download_installer_from_manifest() -> Path:
-    """Fetch manifest.json, download the WinUSB artifact, verify SHA-256, write cache."""
+    """Fetch manifest.json, download the libusbK artifact, verify SHA-256, write cache."""
     url = _manifest_url()
     logger.info("Fetching SDK assets manifest from %s", url)
     try:
@@ -167,31 +155,32 @@ def _download_installer_from_manifest() -> Path:
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise WindowsClaimUnavailableError(f"SDK assets manifest at {url} is not valid JSON: {exc}") from exc
 
-    artifact = _select_winusb_artifact(manifest)
+    artifact = _select_libusbk_artifact(manifest)
     artifact_url = str(artifact["url"])
-    name = str(artifact.get("name") or f"{WINUSB_ARTIFACT_ID}.exe")
+    if not artifact_url.startswith("https://"):
+        raise WindowsClaimUnavailableError("The libusbK installer URL must use HTTPS.")
     expected_hash = str(artifact["sha256"]).strip().lower()
     if len(expected_hash) != 64 or any(c not in "0123456789abcdef" for c in expected_hash):
         raise WindowsClaimUnavailableError(
-            f"Invalid sha256 in manifest for artifact {WINUSB_ARTIFACT_ID!r}: {artifact.get('sha256')!r}"
+            f"Invalid sha256 in manifest for artifact {LIBUSBK_ARTIFACT_ID!r}: {artifact.get('sha256')!r}"
         )
 
-    cache_dir = winusb_installer_cache_dir()
+    cache_dir = libusbk_installer_cache_dir()
     cache_dir.mkdir(parents=True, exist_ok=True)
-    dest = cache_dir / name
+    dest = cache_dir / INSTALLER_NAME
 
-    logger.info("Downloading WinUSB installer %s → %s", artifact_url, dest)
+    logger.info("Downloading libusbK installer %s → %s", artifact_url, dest)
     try:
         _download_file_verified(artifact_url, dest, expected_hash)
     except urllib.error.URLError as exc:
-        raise WindowsClaimUnavailableError(f"Failed to download WinUSB installer from {artifact_url}: {exc}") from exc
+        raise WindowsClaimUnavailableError(f"Failed to download libusbK installer from {artifact_url}: {exc}") from exc
 
     _write_hash_sidecar(dest, expected_hash)
-    logger.info("Cached WinUSB installer at %s (sha256=%s)", dest, expected_hash)
+    logger.info("Cached libusbK installer at %s (sha256=%s)", dest, expected_hash)
     return dest
 
 
-def _select_winusb_artifact(manifest: dict[str, Any]) -> dict[str, Any]:
+def _select_libusbk_artifact(manifest: dict[str, Any]) -> dict[str, Any]:
     artifacts = manifest.get("artifacts")
     if not isinstance(artifacts, list):
         raise WindowsClaimUnavailableError("SDK assets manifest is missing an 'artifacts' array.")
@@ -199,17 +188,19 @@ def _select_winusb_artifact(manifest: dict[str, Any]) -> dict[str, Any]:
     for item in artifacts:
         if not isinstance(item, dict):
             continue
-        if item.get("id") != WINUSB_ARTIFACT_ID:
+        if item.get("id") != LIBUSBK_ARTIFACT_ID:
             continue
         platform = str(item.get("platform", "")).lower()
         if platform and platform != "windows":
             continue
+        if item.get("name", INSTALLER_NAME) != INSTALLER_NAME:
+            raise WindowsClaimUnavailableError(f"Expected {INSTALLER_NAME} for {LIBUSBK_ARTIFACT_ID}.")
         if not item.get("url") or not item.get("sha256"):
-            raise WindowsClaimUnavailableError(f"Manifest artifact {WINUSB_ARTIFACT_ID!r} is missing url or sha256.")
+            raise WindowsClaimUnavailableError(f"Manifest artifact {LIBUSBK_ARTIFACT_ID!r} is missing url or sha256.")
         return item
 
     raise WindowsClaimUnavailableError(
-        f"SDK assets manifest does not include artifact id {WINUSB_ARTIFACT_ID!r} for platform 'windows'."
+        f"SDK assets manifest does not include artifact id {LIBUSBK_ARTIFACT_ID!r} for platform 'windows'."
     )
 
 
@@ -239,7 +230,7 @@ def _download_file_verified(url: str, dest: Path, expected_sha256: str) -> None:
         actual = digest.hexdigest().lower()
         if actual != expected_sha256.lower():
             raise WindowsClaimUnavailableError(
-                f"WinUSB installer hash mismatch after download: expected {expected_sha256}, got {actual}"
+                f"libusbK installer hash mismatch after download: expected {expected_sha256}, got {actual}"
             )
         partial.replace(dest)
     except Exception:

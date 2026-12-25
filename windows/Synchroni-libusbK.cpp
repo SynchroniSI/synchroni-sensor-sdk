@@ -50,7 +50,7 @@ int wmain(int argc, wchar_t **argv) {
     if (argc < 3 || wcscmp(argv[1], L"--approved"))
         return ERROR_INVALID_PARAMETER;
 
-    // Recorder confirmed these exact PnP instances before requesting elevation.
+    // The SDK passes only the explicitly approved PnP instances to elevation.
     std::wstring parameters = L"--approved";
     std::set<std::string> approved;
     for (int i = 2; i < argc; ++i) {
@@ -96,7 +96,7 @@ int wmain(int argc, wchar_t **argv) {
     if (FAILED(SHGetFolderPathW(nullptr, CSIDL_PROGRAM_FILES, nullptr, 0, programFiles)) ||
         FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id, unique, 40))
         return ERROR_PATH_NOT_FOUND;
-    const fs::path work = fs::path(programFiles) / "Synchroni" / "Drivers" / unique;
+    const fs::path work = fs::path(programFiles) / unique;
     if (!CreateDirectoryW(work.c_str(), nullptr))
         return GetLastError();
 

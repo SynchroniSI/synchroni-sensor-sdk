@@ -109,7 +109,10 @@ def list_libusb_managed_usb_adapters(now: datetime, *, platform_name: str) -> li
         if device.serial_number is not None:
             serial_key = (device.vendor_id, device.product_id, device.serial_number)
             serial_is_unique = serial_counts.get(serial_key, 0) == 1
-        if serial_is_unique:
+        # A Windows driver may stop exposing the serial while another process owns the radio.
+        if platform_name == "windows" and (path := usb_device_path(device.usb_bus, device.usb_port_path)):
+            identity = path
+        elif serial_is_unique:
             identity = f"{device.vendor_id}:{device.product_id}:{normalize_identity_token(device.serial_number or '')}"
         else:
             identity = device.identity

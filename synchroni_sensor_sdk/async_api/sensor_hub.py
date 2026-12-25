@@ -71,15 +71,14 @@ class SensorHub:
     ----------
     enable_multi_adapter:
         When True, enable inventory, managed-USB scan/connect, reservations, and
-        optional WinUSB claim APIs. Requires optional extras for Bumble (and a
+        optional libusbK claim APIs. Requires optional extras for Bumble (and a
         claim helper on Windows when claiming). When False (default), only system
         Bluetooth via Bleak is used and multi-adapter methods raise
         :class:`~synchroni_sensor_sdk.core.exceptions.MultiAdapterDisabledError`.
-    winusb_installer_path:
-        Path to the WinUSB claim helper. When omitted, the SDK checks
-        ``SYNCHRONI_WINUSB_INSTALLER``, package resources, then a user cache, and
-        finally downloads ``winusb-installer`` from the public assets manifest
-        (SHA-256 verified). See :func:`~synchroni_sensor_sdk.clear_winusb_installer_cache`.
+    windows_installer_path:
+        Optional path to the libusbK installer for manual claims. Scan uses
+        only the machine installation. The older winusb_installer_path keyword
+        is accepted only for a libusbK helper.
     firmware_resource_dir:
         Directory of pinned dongle firmware blobs (size + SHA-256 verified when mapped).
 
@@ -91,6 +90,7 @@ class SensorHub:
         self,
         *,
         enable_multi_adapter: bool = False,
+        windows_installer_path: str | Path | None = None,
         winusb_installer_path: str | Path | None = None,
         firmware_resource_dir: str | Path | None = None,
     ) -> None:
@@ -111,7 +111,7 @@ class SensorHub:
             from synchroni_sensor_sdk.async_api.multi_adapter.controller import MultiAdapterController as _Ctrl
 
             self._multi = _Ctrl(
-                winusb_installer_path=winusb_installer_path,
+                windows_installer_path=windows_installer_path or winusb_installer_path,
                 firmware_resource_dir=firmware_resource_dir,
             )
 
@@ -229,13 +229,22 @@ class SensorHub:
         multi = self._require_multi()
         return await multi.refresh_adapters()
 
+    async def prepare_windows_dongles(self, approved_ids: list[str] | None = None) -> list[BluetoothAdapter]:
+        """On Scan, return radios marked setup_requested for confirmation before elevation.
+
+        Pass back the exact IDs the operator approved. Matching radios leave
+        Windows Bluetooth. Discard approval when inventory or occupancy changes.
+        """
+        self._ensure_active()
+        return await self._require_multi().prepare_windows_dongles(approved_ids)
+
     def list_cached_bluetooth_adapters(self) -> list[BluetoothAdapter]:
         """Return the last adapter inventory without touching USB or the OS."""
         self._ensure_active()
         return self._require_multi().list_cached_adapters()
 
     async def claim_adapter(self, adapter_id: str) -> ClaimResult:
-        """Install/bind WinUSB for a claim_required Windows dongle (elevated).
+        """Install libusbK on a dedicated Windows dongle (elevated).
 
         Matching VID/PID devices stop acting as general Windows Bluetooth radios.
         """

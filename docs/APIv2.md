@@ -52,7 +52,7 @@ See [README.md](../README.md) concurrency notes: sync callbacks run via `asyncio
 | `start_scan` / `stop_scan` / `is_scanning` | … | Continuous scan (single radio; optional `adapter_id`, `on_device_found`) |
 | `connect(address, *, adapter_id=None)` | `Sensor` | Connect to a **previously scanned** MAC (optional dongle id) |
 | `list_bluetooth_adapters()` | `list[BluetoothAdapter]` | Multi-adapter inventory |
-| `claim_adapter(adapter_id)` | `ClaimResult` | Windows WinUSB bind (elevated helper) |
+| `claim_adapter(adapter_id)` | `ClaimResult` | Windows libusbK bind (elevated helper) |
 | `get_bluetooth_capability()` | `BluetoothCapability` | Platform/extra availability (always callable) |
 | `get_scanned_device(address, *, adapter_id=None)` | `ScanResult \| None` | Look up scan cache by MAC (+ optional adapter) |
 | `get_connected_sensor(address)` / `get_sensor` | `Sensor \| None` | Connected sensor |
@@ -63,14 +63,14 @@ See [README.md](../README.md) concurrency notes: sync callbacks run via `asyncio
 
 ### Multi-adapter (experimental)
 
-Dedicated USB Bluetooth dongles (Bumble + libusb / WinUSB) route **one sensor per
+Dedicated USB Bluetooth dongles (Bumble + libusb) route **one sensor per
 HCI controller**. This isolates radios for multi-sensor sessions; it is **not**
 hardware sample-time synchronization or a shared sample clock.
 
 | Flag | Behavior |
 |------|----------|
 | `enable_multi_adapter=False` (default) | OS Bluetooth only (Bleak). Multi-adapter methods raise `MultiAdapterDisabledError`. |
-| `enable_multi_adapter=True` | Inventory, managed USB scan/connect, hub-session dongle claims, optional WinUSB claim + firmware helpers. |
+| `enable_multi_adapter=True` | Inventory, managed USB scan/connect, hub-session dongle claims, optional libusbK claim + firmware helpers. |
 
 **Enable (sync or async):**
 
@@ -98,22 +98,22 @@ on Windows, but managed USB HCI raises `ManagedUsbUnavailableError`.
 | Concept | Meaning |
 |---------|---------|
 | **System radio** | OS BLE via Bleak. Id: `system:default` (`SYSTEM_DEFAULT_ADAPTER_ID`). |
-| **Managed USB radio** | Dongle opened in userspace (Bumble `libusb` / WinUSB). Id prefix `usb:`. |
+| **Managed USB radio** | Dongle opened in userspace (Bumble with libusb). Id prefix `usb:`. |
 | **`BluetoothAdapter`** | One host controller (system or USB). Fields: `id`, `source`, `usb_transport`, `claim_required`, `is_in_use`, VID/PID/serial. |
 | **`ScanResult.adapter_id` / `routes`** | Which radio saw a sensor and optional multi-route RSSI list. Each `RadioAdapter` owns its own MAC scan cache; the hub projects results across radios. |
 | **`RadioAdapter`** | Internal per-HCI transport object (Bleak system vs managed USB). Owns one-shot/continuous scan and `prepare_connection` handles. Not a public app API. |
 | **Hub-session claim** | After a successful managed `connect(..., adapter_id=…)`, that dongle is bound to the sensor MAC until **`hub.close()`** or explicit `release_adapter(...)`. `disconnect` alone does not free the dongle for another MAC. |
 | **Radio session** | Shared powered HCI stack for a transport string. Scan reuses the same open stack for the following connect (no full USB close between them). Sessions are released on hub close. |
 
-**SDK owns:** multi-adapter controller (inventory/claims), `RadioRegistry` + radios (scan caches / connect handles), managed USB GATT, WinUSB claim helper, optional RTK firmware cache.  
+**SDK owns:** multi-adapter controller (inventory/claims), `RadioRegistry` + radios (scan caches / connect handles), managed USB GATT, libusbK claim helper, optional RTK firmware cache.
 **App owns:** product UX, multi-device alignment/recording/bus, deciding which dongle maps to which sensor.
 
 #### Prerequisites by platform
 
 | Platform | Notes |
 |----------|--------|
-| **macOS** | Plug in a known USB dongle; inventory uses libusb + `system_profiler` merge. No admin WinUSB step. Consumer Realtek dongles (e.g. TP-Link UB500) may need host firmware (auto-fetched when enabled). |
-| **Windows** | Known EEG VID/PID devices bound to a non-WinUSB driver show `claim_required=True`. Run `claim_adapter` once (UAC), replug if inventory does not flip to `managed_usb`. Adapter ids encode PnP ``&`` as ``%26`` so they survive `cmd.exe` / `poetry run` when pasted into a shell. |
+| **macOS** | Plug in a known USB dongle; inventory uses libusb + `system_profiler` merge. No Windows driver installation. Consumer Realtek dongles (e.g. TP-Link UB500) may need host firmware (auto-fetched when enabled). |
+| **Windows** | Known EEG VID/PID devices still managed by Windows can show `claim_required=True`. Run `claim_adapter` once (UAC), replug if inventory does not flip to `managed_usb`. Adapter ids encode PnP ``&`` as ``%26`` so they survive `cmd.exe` / `poetry run` when pasted into a shell. |
 | **Linux** | Managed inventory via libusb when Bumble is installed; udev permissions must allow userspace access to the dongle. |
 
 The USB inventory / Windows claim allowlist includes TP-Link UB500 `2357:0604`,
@@ -164,24 +164,41 @@ with SensorHub(enable_multi_adapter=True) as hub:
 
 CLI: `poetry run python examples/v2_cli.py list-adapters`.
 
-#### Workflow C — Windows WinUSB claim (once per dongle model)
+#### Windows setup during a scan (async hub)
 
-When inventory shows `claim_required` / `claim_action=windows_winusb_install`:
+Call `await hub.prepare_windows_dongles()` on an unfiltered scan with no connected sensors. It returns inventory without installing a driver. Show every adapter marked `setup_requested` in one confirmation dialog. Name the radios, show the count and warn that paired Windows devices may disconnect. Cancel closes the prompt without running the helper. A scan that sees a radio unplugged clears its dismissed prompt.
+
+After approval, call `await hub.prepare_windows_dongles(approved_ids)` with the exact IDs shown. Only a matching offer can start the helper. Windows may request administrator approval. Select the refreshed managed USB routes for the scan. The USB bus and port identify each Windows radio when available because a second process can hide its serial number. See [Windows release checks](../windows/README.md).
+
+#### Workflow C — Windows libusbK claim (one dedicated dongle)
+
+When inventory shows `claim_required` / `claim_action=windows_libusbk_install`:
 
 ```python
 with SensorHub(enable_multi_adapter=True) as hub:
     for a in hub.list_bluetooth_adapters():
         if a.claim_required:
-            result = hub.claim_adapter(a.id)  # elevates via helper; may download installer
+            if input(f"Disconnect Windows Bluetooth devices using {a.name} and install libusbK? [y/N] ").lower() != "y":
+                continue
+            result = hub.claim_adapter(a.id)
             print(result.success, result.message, result.log_path)
     # Re-list; after success + optional replug, source becomes managed_usb with usb_transport
     adapters = hub.list_bluetooth_adapters()
 ```
 
-Installer resolution: constructor override `winusb_installer_path` → env
-`SYNCHRONI_WINUSB_INSTALLER` → package resources → user cache → download from
-public SDK assets `manifest.json` (SHA-256 verified). Override manifest base with
-`SYNCHRONI_SDK_ASSETS_MANIFEST_URL`.
+Manual setup and Recorder Scan both call the SDK's libusbK claim helper.
+A manual claim approves one adapter. Unplug other dongles of that model first.
+Scan can approve several matching instances together, since Windows can change
+every connected radio with the same hardware ID. Radios already working with
+WinUSB or libusbK keep their current driver.
+
+Both use the signed machine copy by default. Scan stops if this copy is missing.
+For standalone manual claims, an explicit constructor path takes precedence.
+If there is no machine copy, manual setup checks the libusbK environment override,
+packaged resource and verified cache before fetching the SHA-256 checked
+SDK artifact. See the [installer release steps](../windows/README.md).
+Existing SDK 3.x cache function names are aliases for the libusbK cache.
+Old WinUSB helpers, their cache directory and their manifest ID cannot satisfy a new claim.
 
 #### Workflow D — Scan and connect on one managed dongle
 
@@ -309,8 +326,8 @@ list / claim (Windows) → scan (opens/powers radio, keeps stack for connect)
 |-----------|---------|
 | RTK auto-fetch | Disabled by default. Set `SYNCHRONI_RTK_FIRMWARE_AUTO=1` to allow VID/PID-scoped Realtek host firmware downloads before managed power-on (e.g. TP-Link UB500). Downloads soft-fail if offline. Otherwise supply local firmware through `BUMBLE_RTK_FIRMWARE_DIR`. |
 | Firmware pins | Optional hub `firmware_resource_dir` + package pin files for known dongles. |
-| `SYNCHRONI_WINUSB_INSTALLER` | Local path to claim helper exe. |
-| `SYNCHRONI_SDK_ASSETS_MANIFEST_URL` | Override remote installer manifest. |
+| `SYNCHRONI_LIBUSBK_INSTALLER` | Local libusbK helper path for manual claims. |
+| `SYNCHRONI_SDK_ASSETS_MANIFEST_URL` | Override the manual SDK claim manifest. |
 
 #### Multi-adapter exceptions
 
@@ -481,6 +498,6 @@ with SensorHub() as hub:
 | Device-found callback | Implemented |
 | Exception taxonomy | Implemented and exported |
 | Multi-adapter USB HCI (Bumble) | Experimental (`SensorHub(enable_multi_adapter=True)` + optional extras) |
-| WinUSB claim / dongle firmware pins | Optional resources + hub APIs when multi-adapter enabled |
+| libusbK claim / dongle firmware pins | Optional resources + hub APIs when multi-adapter enabled |
 | Auto-reconnect | Not in v2 (apps reconnect via state callbacks) |
 | FlatBuffers / multi-process BLE host | Intentionally not ported |

@@ -24,10 +24,10 @@ class SensorHub(SyncBridge):
     ----------
     enable_multi_adapter:
         Gate multi-dongle inventory, managed USB scan/connect, and claim APIs.
-    winusb_installer_path:
-        Optional path to the elevated WinUSB claim helper on Windows. When
-        omitted, the SDK uses env/package/cache or downloads from the public
-        assets manifest (SHA-256 verified).
+    windows_installer_path:
+        Optional path to the libusbK installer for manual claims. Scan uses
+        only the machine installation. The older winusb_installer_path keyword
+        is accepted only for a libusbK helper.
     firmware_resource_dir:
         Optional directory of pinned dongle firmware blobs.
 
@@ -42,7 +42,7 @@ class SensorHub(SyncBridge):
 
         with SensorHub(enable_multi_adapter=True) as hub:
             for a in hub.list_bluetooth_adapters():
-                if a.claim_required:
+                if a.claim_required and input(f"Dedicate {a.name} to Recorder? [y/N] ").lower() == "y":
                     hub.claim_adapter(a.id)
             devices = hub.scan_managed_usb(timeout_ms=2000)
             sensor = hub.connect(devices[0].mac_address, adapter_id=devices[0].adapter_id)
@@ -52,6 +52,7 @@ class SensorHub(SyncBridge):
         self,
         *,
         enable_multi_adapter: bool = False,
+        windows_installer_path: str | Path | None = None,
         winusb_installer_path: str | Path | None = None,
         firmware_resource_dir: str | Path | None = None,
     ) -> None:
@@ -60,14 +61,14 @@ class SensorHub(SyncBridge):
         super().__init__(self._runner)
         self._logger = logging.getLogger(__name__)
         self._enable_multi_adapter = enable_multi_adapter
-        self._winusb_installer_path = winusb_installer_path
+        self._windows_installer_path = windows_installer_path or winusb_installer_path
         self._firmware_resource_dir = firmware_resource_dir
         self._async_hub = self._run(self._create_async_hub())
 
     async def _create_async_hub(self) -> AsyncSensorHub:
         return AsyncSensorHub(
             enable_multi_adapter=self._enable_multi_adapter,
-            winusb_installer_path=self._winusb_installer_path,
+            windows_installer_path=self._windows_installer_path,
             firmware_resource_dir=self._firmware_resource_dir,
         )
 

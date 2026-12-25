@@ -1,6 +1,6 @@
 """Windows driver setup for dedicated EEG dongles.
 
-Automatic libusbK setup uses a separately installed helper. The following
+Confirmed libusbK setup uses a separately installed helper. The following
 lookup rules apply only to the legacy manual WinUSB claim.
 
 Runs the libwdi-based helper (``synchroni-winusb-installer.exe`` /
@@ -80,7 +80,7 @@ def resolve_installer_path(override: str | Path | None) -> Path:
     return ensure_winusb_installer(override)
 
 
-def _run_libusbk_installer(instance_id: str) -> int:
+def _run_libusbk_installer(instance_ids: list[str]) -> int:
     """Launch only the machine-installed helper. Windows asks for elevation."""
     import ctypes
     import sys
@@ -96,26 +96,29 @@ def _run_libusbk_installer(instance_id: str) -> int:
     if not helper.is_file():
         raise ClaimFailedError("The Synchroni libusbK installer is missing.")
 
-    return subprocess.run([str(helper), instance_id], cwd=helper.parent, check=False).returncode
+    return subprocess.run([str(helper), "--approved", *instance_ids], cwd=helper.parent, check=False).returncode
 
 
-async def install_libusbk(adapter: BluetoothAdapter) -> None:
+async def install_libusbk(adapters: list[BluetoothAdapter]) -> None:
     """Only Windows inventory can nominate an external OS-owned Bluetooth radio."""
-    if (
-        platform.system() != "Windows"
-        or adapter.platform != "windows"
-        or adapter.source != "system"
-        or not adapter.claim_required
-        or not adapter.is_external
-        or adapter.is_in_use
-        # Existing inventory labels all eligible OS radios with its manual claim action.
-        or adapter.claim_action != WINDOWS_CLAIM_ACTION_WINUSB
-        or (adapter.vendor_id, adapter.product_id) not in KNOWN_EEG_USB_DONGLES
-        or not adapter.device_instance_id
-    ):
-        raise ClaimFailedError("This adapter is not eligible for dedicated dongle setup.")
+    instances: list[str] = []
+    for adapter in adapters:
+        if (
+            platform.system() != "Windows"
+            or adapter.platform != "windows"
+            or adapter.source != "system"
+            or not adapter.claim_required
+            or not adapter.is_external
+            or adapter.is_in_use
+            # Existing inventory labels all eligible OS radios with its manual claim action.
+            or adapter.claim_action != WINDOWS_CLAIM_ACTION_WINUSB
+            or (adapter.vendor_id, adapter.product_id) not in KNOWN_EEG_USB_DONGLES
+            or not adapter.device_instance_id
+        ):
+            raise ClaimFailedError("This adapter is not eligible for dedicated dongle setup.")
+        instances.append(adapter.device_instance_id)
 
-    code = await asyncio.to_thread(_run_libusbk_installer, adapter.device_instance_id)
+    code = await asyncio.to_thread(_run_libusbk_installer, instances)
     if code:
         raise ClaimFailedError(f"Windows dongle setup exited with code {code}.")
 

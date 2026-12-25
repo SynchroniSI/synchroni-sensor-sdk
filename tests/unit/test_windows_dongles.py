@@ -51,11 +51,13 @@ async def test_setup_uses_new_route_and_skips_ready_devices(monkeypatch):
     monkeypatch.setattr(windows_claim.platform, "system", lambda: "Windows")
     monkeypatch.setattr(windows_claim, "_run_libusbk_installer", run)
     controller = MultiAdapterController()
-    inventory = AsyncMock(side_effect=[[row], [ready], [ready]])
+    inventory = AsyncMock(side_effect=[[row], [row], [ready], [ready]])
     monkeypatch.setattr(controller, "refresh_adapters", inventory)
+    assert (await controller.prepare_windows_dongles())[0].setup_requested
+    run.assert_not_called()
+    assert await controller.prepare_windows_dongles([row.id]) == [ready]
     assert await controller.prepare_windows_dongles() == [ready]
-    assert await controller.prepare_windows_dongles() == [ready]
-    run.assert_called_once_with(row.device_instance_id)
+    run.assert_called_once_with([row.device_instance_id])
 
 
 async def test_declining_suppresses_setup_until_detach(monkeypatch):
@@ -64,10 +66,43 @@ async def test_declining_suppresses_setup_until_detach(monkeypatch):
     monkeypatch.setattr(windows_claim.platform, "system", lambda: "Windows")
     monkeypatch.setattr(windows_claim, "_run_libusbk_installer", run)
     controller = MultiAdapterController()
-    monkeypatch.setattr(controller, "refresh_adapters", AsyncMock(side_effect=[[row], [row], [], [row]]))
-    for _ in range(4):
-        await controller.prepare_windows_dongles()
-    assert run.call_count == 2
+    monkeypatch.setattr(controller, "refresh_adapters", AsyncMock(side_effect=[[row], [row], [], [row], [row]]))
+    assert (await controller.prepare_windows_dongles())[0].setup_requested
+    assert await controller.prepare_windows_dongles() == [row]
+    run.assert_not_called()
+    assert await controller.prepare_windows_dongles() == []
+    assert (await controller.prepare_windows_dongles())[0].setup_requested
+    await controller.prepare_windows_dongles([row.id])
+    run.assert_called_once_with([row.device_instance_id])
+
+
+async def test_approval_cannot_expand_to_another_dongle_or_be_replayed(monkeypatch):
+    row = radio()
+    extra = replace(row, id="new", device_instance_id="new")
+    install = AsyncMock()
+    monkeypatch.setattr(windows_claim, "install_libusbk", install)
+    controller = MultiAdapterController()
+    inventory = AsyncMock(side_effect=[[row], [row], [row, extra], [row]])
+    monkeypatch.setattr(controller, "refresh_adapters", inventory)
+    await controller.prepare_windows_dongles([row.id])
+    assert (await controller.prepare_windows_dongles())[0].setup_requested
+    await controller.prepare_windows_dongles([row.id])
+    await controller.prepare_windows_dongles([row.id])
+    install.assert_not_awaited()
+
+
+async def test_install_gets_each_approved_instance_in_one_model_specific_call(monkeypatch):
+    one = radio()
+    two = radio(instance_id=one.device_instance_id + "2")
+    run = Mock(return_value=1223)
+    monkeypatch.setattr(windows_claim.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(windows_claim, "_run_libusbk_installer", run)
+    controller = MultiAdapterController()
+    monkeypatch.setattr(controller, "refresh_adapters", AsyncMock(return_value=[one, two]))
+    preview = await controller.prepare_windows_dongles()
+    assert [row.id for row in preview if row.setup_requested] == [one.id, two.id]
+    await controller.prepare_windows_dongles([two.id, one.id])
+    run.assert_called_once_with([one.device_instance_id, two.device_instance_id])
 
 
 async def test_internal_unknown_busy_and_mixed_driver_radios_are_skipped(monkeypatch):
@@ -91,7 +126,8 @@ async def test_setup_waits_for_a_usable_route_and_preserves_failure(monkeypatch)
     controller = MultiAdapterController()
     monkeypatch.setattr(windows_claim, "install_libusbk", AsyncMock())
     monkeypatch.setattr("asyncio.sleep", AsyncMock())
-    inventory = AsyncMock(side_effect=[[row], [], [], [], []])
+    inventory = AsyncMock(side_effect=[[row], [row], [], [], [], []])
     monkeypatch.setattr(controller, "refresh_adapters", inventory)
-    assert await controller.prepare_windows_dongles() == [row]
-    assert inventory.await_count == 5
+    await controller.prepare_windows_dongles()
+    assert await controller.prepare_windows_dongles([row.id]) == [row]
+    assert inventory.await_count == 6

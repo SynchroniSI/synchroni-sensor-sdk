@@ -8,10 +8,11 @@
 #include <cstdio>
 #include <filesystem>
 #include <string>
+#include <set>
 
 namespace fs = std::filesystem;
 
-static int elevate(const wchar_t *instance) {
+static int elevate(const wchar_t *parameters) {
     wchar_t exe[MAX_PATH];
     const DWORD length = GetModuleFileNameW(nullptr, exe, MAX_PATH);
     if (!length || length >= MAX_PATH)
@@ -20,7 +21,7 @@ static int elevate(const wchar_t *instance) {
     launch.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
     launch.lpVerb = L"runas";
     launch.lpFile = exe;
-    launch.lpParameters = instance;
+    launch.lpParameters = parameters;
     launch.nShow = SW_HIDE;
     if (!ShellExecuteExW(&launch))
         return GetLastError();
@@ -46,16 +47,23 @@ static bool eligible(const wdi_device_info &device) {
 }
 
 int wmain(int argc, wchar_t **argv) {
-    if (argc != 2 || !*argv[1] || wcspbrk(argv[1], L" \t\r\n\""))
+    if (argc < 3 || wcscmp(argv[1], L"--approved"))
         return ERROR_INVALID_PARAMETER;
 
-    char instance[MAX_DEVICE_ID_LEN];
-    if (!WideCharToMultiByte(CP_UTF8, 0, argv[1], -1, instance, sizeof(instance), nullptr, nullptr))
-        return ERROR_INVALID_PARAMETER;
-    if (_strnicmp(instance, "USB\\VID_", 8) != 0)
-        return ERROR_INVALID_PARAMETER;
+    // Recorder confirmed these exact PnP instances before requesting elevation.
+    std::wstring parameters = L"--approved";
+    std::set<std::string> approved;
+    for (int i = 2; i < argc; ++i) {
+        char instance[MAX_DEVICE_ID_LEN];
+        if (wcspbrk(argv[i], L" \t\r\n\"") ||
+            !WideCharToMultiByte(CP_UTF8, 0, argv[i], -1, instance, sizeof(instance), nullptr, nullptr) ||
+            _strnicmp(instance, "USB\\VID_", 8) || !approved.insert(instance).second)
+            return ERROR_INVALID_PARAMETER;
+        parameters += L" ";
+        parameters += argv[i];
+    }
     if (!IsUserAnAdmin())
-        return elevate(argv[1]);
+        return elevate(parameters.c_str());
 
     if (!wdi_is_driver_supported(WDI_LIBUSBK, nullptr))
         return ERROR_NOT_SUPPORTED;
@@ -67,25 +75,19 @@ int wmain(int argc, wchar_t **argv) {
     if (wdi_create_list(&list, &options) != WDI_SUCCESS)
         return ERROR_DEVICE_NOT_CONNECTED;
     for (auto *item = list; item; item = item->next)
-        if (item->device_id && !_stricmp(item->device_id, instance))
+        if (item->device_id && !_stricmp(item->device_id, approved.begin()->c_str()))
             target = item;
     if (!target || !eligible(*target))
         return ERROR_NOT_SUPPORTED;
 
-    unsigned count = 0;
     for (auto *item = list; item; item = item->next) {
         if (item->vid != target->vid || item->pid != target->pid)
             continue;
-        if (!eligible(*item))
+        if (!eligible(*item) || !approved.erase(item->device_id))
             return ERROR_BUSY;
-        ++count;
     }
-    wchar_t message[512];
-    swprintf_s(message, L"Set up %u matching USB Bluetooth dongle(s) (%04X:%04X) for Recorder?\n\n"
-        L"Windows Bluetooth will stop using this model. Devices paired through it may disconnect. "
-        L"Continue only if these dongles are dedicated to Recorder.", count, target->vid, target->pid);
-    if (MessageBoxW(nullptr, message, L"Synchroni libusbK setup", MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES)
-        return ERROR_CANCELLED;
+    if (!approved.empty())
+        return ERROR_DEVICE_NOT_CONNECTED;
 
     // Extract only in a new, administrator-owned directory under Program Files.
     wchar_t programFiles[MAX_PATH];

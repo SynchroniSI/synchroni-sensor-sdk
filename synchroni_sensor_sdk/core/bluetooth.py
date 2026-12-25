@@ -74,6 +74,7 @@ class BluetoothAdapter:
     address: str | None = field(default=None, kw_only=True)
     usb_bus: int | None = field(default=None, kw_only=True)
     usb_port_path: str | None = field(default=None, kw_only=True)
+    setup_requested: bool = field(default=False, kw_only=True)
     connectable: bool = field(default=True, kw_only=True)
     unavailable_reason: str | None = field(default=None, kw_only=True)
 

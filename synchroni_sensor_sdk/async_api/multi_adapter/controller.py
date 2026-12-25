@@ -44,8 +44,9 @@ class MultiAdapterController:
     winusb_installer_path: Path | str | None = None
     firmware_resource_dir: Path | str | None = None
     _adapters: dict[str, BluetoothAdapter] = field(default_factory=dict)
-    # adapter_id -> sensor mac: hub-session claim (kept until hub close, not until disconnect).
     _setup_attempts: set[str] = field(default_factory=set)
+    _offered_ids: set[str] = field(default_factory=set)
+    # adapter_id -> sensor mac: hub-session claim (kept until hub close, not until disconnect).
     _occupied: dict[str, str] = field(default_factory=dict)
     _reserved: dict[str, str] = field(default_factory=dict)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -107,35 +108,49 @@ class MultiAdapterController:
     def is_reserved(self, adapter_id: str) -> bool:
         return adapter_id in self._reserved
 
-    async def prepare_windows_dongles(self) -> list[BluetoothAdapter]:
-        """Try each eligible model once per attachment, then resolve the new USB routes."""
+    async def prepare_windows_dongles(self, approved_ids: list[str] | None = None) -> list[BluetoothAdapter]:
+        """Offer setup on Scan and recheck the approved devices before changing drivers."""
         from synchroni_sensor_sdk.async_api.driver.managed_usb.windows_claim import install_libusbk
         from synchroni_sensor_sdk.core.exceptions import ClaimFailedError
 
         async with self._lock:
             rows = await self.refresh_adapters()
+            offered, self._offered_ids = self._offered_ids, set()
+            self._setup_attempts.intersection_update(row.id for row in rows)
             if self._occupied or self._reserved:
                 return rows
 
-            self._setup_attempts.intersection_update(row.id for row in rows)
-            pending = {row.id for row in rows if row.claim_required} - self._setup_attempts
-            while pending:
-                row = next((item for item in rows if item.id in pending and item.claim_required), None)
-                if row is None:
-                    break
+            # A hardware-ID driver can affect every connected dongle of the same model.
+            models: dict[tuple[str | None, str | None], list[BluetoothAdapter]] = {}
+            for row in rows:
+                if row.vendor_id and row.product_id:
+                    models.setdefault((row.vendor_id, row.product_id), []).append(row)
+            groups = [
+                group
+                for group in models.values()
+                if all(a.claim_required and a.is_external and not a.is_in_use and a.device_instance_id for a in group)
+            ]
+            if not approved_ids:
+                # Dismissing the prompt needs no driver call. Observe removal before offering it again.
+                self._offered_ids = {
+                    a.id
+                    for group in groups
+                    if not any(item.id in self._setup_attempts for item in group)
+                    for a in group
+                }
+                self._setup_attempts.update(self._offered_ids)
+                return [replace(a, setup_requested=True) if a.id in self._offered_ids else a for a in rows]
 
-                # A hardware-ID driver can affect every connected dongle of the same model.
-                matches = [a for a in rows if (a.vendor_id, a.product_id) == (row.vendor_id, row.product_id)]
-                pending.difference_update(a.id for a in matches)
-                if any(
-                    a.id in self._setup_attempts or not a.claim_required or a.is_in_use or not a.is_external
-                    for a in matches
-                ):
-                    continue
+            approved_groups = [group for group in groups if any(a.id in offered for a in group)]
+            # Revalidate the whole offer before launching even the first model's installer.
+            current_ids = {a.id for group in approved_groups for a in group}
+            if len(approved_ids) != len(offered) or set(approved_ids) != offered or current_ids != offered:
+                return rows
 
-                self._setup_attempts.update(a.id for a in matches)
+            for matches in approved_groups:
+                row = matches[0]
                 try:
-                    await install_libusbk(row)
+                    await install_libusbk(matches)
                 except (OSError, ClaimFailedError) as exc:
                     logger.warning("Windows dongle setup stopped: %s", exc)
                     break

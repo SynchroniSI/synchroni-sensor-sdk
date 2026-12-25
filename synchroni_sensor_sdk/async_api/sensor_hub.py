@@ -229,14 +229,14 @@ class SensorHub:
         multi = self._require_multi()
         return await multi.refresh_adapters()
 
-    async def prepare_windows_dongles(self) -> list[BluetoothAdapter]:
-        """Start libusbK setup on an explicit scan of idle dedicated Windows dongles.
+    async def prepare_windows_dongles(self, approved_ids: list[str] | None = None) -> list[BluetoothAdapter]:
+        """On Scan, return radios marked setup_requested for confirmation before elevation.
 
-        Windows may request administrator approval. Affected radios stop serving
-        normal Windows Bluetooth. Return fresh inventory for scan routing.
+        Pass back the exact IDs the operator approved. Matching radios leave
+        Windows Bluetooth. Discard approval when inventory or occupancy changes.
         """
         self._ensure_active()
-        return await self._require_multi().prepare_windows_dongles()
+        return await self._require_multi().prepare_windows_dongles(approved_ids)
 
     def list_cached_bluetooth_adapters(self) -> list[BluetoothAdapter]:
         """Return the last adapter inventory without touching USB or the OS."""

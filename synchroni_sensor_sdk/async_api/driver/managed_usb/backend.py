@@ -527,7 +527,7 @@ def _enable_managed_usb_acl_read_pipeline(
     """Keep several bulk-IN reads queued on hosts susceptible to receive gaps.
 
     Bumble currently submits one ACL read and only re-submits it from the completion callback.
-    WinUSB and macOS libusb can leave a scheduling gap in that handoff. Extra
+    Windows and macOS libusb can leave a scheduling gap in that handoff. Extra
     transfers are registered in Bumble's lifecycle collection so its ordinary
     termination path cancels them before releasing the interface.
     """

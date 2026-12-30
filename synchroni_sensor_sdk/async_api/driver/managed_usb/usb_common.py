@@ -19,7 +19,6 @@ USB_BLUETOOTH_ADAPTER_NAME_RE = re.compile(
     r"\b(bluetooth|bt|ble|csr|cambridge silicon radio|realtek|broadcom|qualcomm|nordic|hci)\b",
     re.IGNORECASE,
 )
-USB_USERSPACE_DRIVER_RE = re.compile(r"\b(winusb|libusb|libusbk|libusb0)\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -109,7 +108,12 @@ def list_libusb_managed_usb_adapters(now: datetime, *, platform_name: str) -> li
         if device.serial_number is not None:
             serial_key = (device.vendor_id, device.product_id, device.serial_number)
             serial_is_unique = serial_counts.get(serial_key, 0) == 1
-        if serial_is_unique:
+        # A Windows driver may stop exposing the serial while another process owns the radio.
+        if platform_name == "windows":
+            identity = usb_device_path(device.usb_bus, device.usb_port_path)
+            if not identity:
+                continue  # Keep the unavailable PnP row. A serial or enumeration index can change between scans.
+        elif serial_is_unique:
             identity = f"{device.vendor_id}:{device.product_id}:{normalize_identity_token(device.serial_number or '')}"
         else:
             identity = device.identity

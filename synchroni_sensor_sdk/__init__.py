@@ -8,10 +8,11 @@ from synchroni_sensor_sdk.async_api.driver.gforce.bleak_no_ack_patch import (
 from synchroni_sensor_sdk.async_api.driver.gforce.winrt_high_throughput import (
     apply as _apply_winrt_high_throughput_patch,
 )
-from synchroni_sensor_sdk.async_api.driver.managed_usb.winusb_installer import (
-    clear_winusb_installer_cache,
-    ensure_winusb_installer,
-    winusb_installer_cache_dir,
+from synchroni_sensor_sdk.async_api.driver.managed_usb.windows_installer import (
+    clear_libusbk_installer_cache,
+    ensure_libusbk_installer,
+    ensure_libusbk_source_archive,
+    libusbk_installer_cache_dir,
 )
 from synchroni_sensor_sdk.async_api.sensor_hub import ScanResult
 from synchroni_sensor_sdk.async_api.sensor_hub import SensorHub as AsyncSensorHub
@@ -91,14 +92,15 @@ __all__ = [
     "BREATHE_PRODUCT_SPECIFICATION",
     "ClaimFailedError",
     "ClaimResult",
-    "clear_winusb_installer_cache",
+    "clear_libusbk_installer_cache",
     "DataContextInitError",
     "DataContextInitInProgressError",
     "DataContextNotTransferringError",
     "DataContextReadSamplesError",
     "DataContextStopStreamingError",
     "DataNotificationInProgressError",
-    "ensure_winusb_installer",
+    "ensure_libusbk_installer",
+    "ensure_libusbk_source_archive",
     "GFORCE_OCT_PRODUCT_SPECIFICATION",
     "GFORCE_PRO_PRODUCT_SPECIFICATION",
     "InvalidDeviceServiceError",
@@ -137,5 +139,5 @@ __all__ = [
     "native_device_profile_by_id",
     "published_product_specification",
     "sensor_hub",
-    "winusb_installer_cache_dir",
+    "libusbk_installer_cache_dir",
 ]

@@ -102,13 +102,7 @@ class ManagedUsbUnavailableError(SensorError):
 
 
 class WindowsClaimUnavailableError(SensorError):
-    """WinUSB claim helper is missing or this platform does not support claims.
-
-    Provide ``winusb_installer_path``, set ``SYNCHRONI_WINUSB_INSTALLER`` to a
-    local ``synchroni-winusb-installer.exe`` / ``winusb-installer.exe``, or allow
-    the SDK to download the helper from the public assets manifest into the
-    user cache (see ``clear_winusb_installer_cache``).
-    """
+    """The libusbK claim helper is unavailable or the host does not support setup."""
 
 
 class BluetoothAdapterNotFoundError(SensorError):
@@ -120,11 +114,11 @@ class BluetoothAdapterBusyError(SensorError):
 
 
 class BluetoothAdapterClaimRequiredError(SensorError):
-    """Adapter still needs a WinUSB/userspace claim before managed USB use."""
+    """Adapter still needs a libusbK claim before managed USB use."""
 
 
 class ClaimFailedError(SensorError):
-    """WinUSB claim / driver install finished unsuccessfully."""
+    """libusbK driver installation finished unsuccessfully."""
 
 
 class AdapterFirmwareError(SensorError):

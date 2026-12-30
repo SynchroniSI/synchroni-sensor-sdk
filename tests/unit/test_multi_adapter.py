@@ -111,28 +111,6 @@ def test_claim_allowlist_known_dongles() -> None:
     assert frozenset({("2357", "0604"), ("0a12", "0001"), ("10d7", "b012")}) == KNOWN_EEG_USB_DONGLES
 
 
-def test_windows_claim_runner_script_includes_dest_and_log() -> None:
-    from pathlib import Path
-
-    from synchroni_sensor_sdk.async_api.driver.managed_usb.windows_claim import (
-        _build_elevated_runner_script,
-        _normalize_exit_code,
-        _subprocess_no_window_flags,
-    )
-
-    script = _build_elevated_runner_script(
-        installer=Path(r"C:\tools\winusb-installer.exe"),
-        helper_args=["--type", "0", "--vid", "0x2357", "--pid", "0x0604", "--dest", r"C:\tmp\drv"],
-        log_path=Path(r"C:\tmp\claim.log"),
-    )
-    assert "--dest" in script
-    assert r"C:\tmp\drv" in script
-    assert r"C:\tmp\claim.log" in script
-    assert "exit $code" in script
-    assert _subprocess_no_window_flags() in {0, 0x08000000}
-    assert [_normalize_exit_code(code) for code in (4294967293, -3, 0)] == [-3, -3, 0]
-
-
 def test_windows_adapter_id_encodes_ampersand() -> None:
     from synchroni_sensor_sdk.async_api.driver.managed_usb.windows import (
         encode_windows_adapter_id_token,

@@ -1,4 +1,4 @@
-"""Managed USB host radio via Bumble (libusb / WinUSB)."""
+"""Managed USB host radio via Bumble and libusb."""
 
 from __future__ import annotations
 
